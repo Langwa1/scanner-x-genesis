@@ -117,7 +117,7 @@ def analyze_stock(symbol):
 
 
     return {
-        "stock": stock,
-        "technical_score": score,
-        "reasons": reasons
-    }
+    "stock": stock,
+    "technical_score": score,
+    "technical_reasons": reasons
+}
