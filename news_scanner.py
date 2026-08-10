@@ -7,6 +7,12 @@ from zoneinfo import ZoneInfo
 
 from config import FINNHUB_API_KEY
 from catalyst import grade_catalyst
+from freshness import freshness_score
+from news_filter import is_reaction_article
+from notifier import send_email
+
+
+print("FILTER SYSTEM: ACTIVE")
 
 
 NEWS_URL = "https://finnhub.io/api/v1/company-news"
@@ -14,6 +20,13 @@ NEWS_URL = "https://finnhub.io/api/v1/company-news"
 CANDIDATE_FILE = "data/candidates.json"
 
 REQUEST_DELAY = 1.10
+
+MIN_CATALYST_SCORE = 20
+NEAR_MISS_SCORE = 10
+
+
+TEST_MODE = False
+TEST_LIMIT = 100
 
 
 
@@ -34,18 +47,16 @@ def get_date_range():
         "America/New_York"
     )
 
-    now = datetime.now(
+    today = datetime.now(
         eastern
-    )
+    ).date()
 
-    today = now.date()
-
-    yesterday = today - timedelta(
-        days=1
+    start_date = today - timedelta(
+        days=3
     )
 
     return (
-        yesterday.isoformat(),
+        start_date.isoformat(),
         today.isoformat()
     )
 
@@ -55,7 +66,6 @@ def get_company_news(symbol):
 
     from_date, to_date = get_date_range()
 
-
     response = requests.get(
 
         NEWS_URL,
@@ -63,11 +73,8 @@ def get_company_news(symbol):
         params={
 
             "symbol": symbol,
-
             "from": from_date,
-
             "to": to_date,
-
             "token": FINNHUB_API_KEY
 
         },
@@ -86,23 +93,73 @@ def get_company_news(symbol):
 
 
 
+def send_catalyst_alert(
+    ticker,
+    headline,
+    score,
+    freshness,
+    reasons
+):
+
+    body = f"""
+🚨 SCANNER X CATALYST ALERT
+
+Ticker:
+{ticker}
+
+Catalyst Score:
+{score}/40
+
+Freshness:
+{freshness}
+
+Reasons:
+"""
+
+
+    for reason in reasons:
+
+        body += f"\n- {reason}"
+
+
+    body += f"""
+
+Headline:
+
+{headline}
+
+Time:
+
+{datetime.now()}
+"""
+
+
+    send_email(
+        f"🚨 Scanner X Alert - {ticker}",
+        body
+    )
+
+
+
 def run_scanner():
 
-
-    print(
-        "\n=============================="
-    )
-
-    print(
-        " Scanner X Catalyst Debug"
-    )
-
-    print(
-        "==============================\n"
-    )
+    print("\n==============================")
+    print(" Scanner X Catalyst Debug")
+    print("==============================\n")
 
 
     candidates = load_candidates()
+
+
+    if TEST_MODE:
+
+        candidates = candidates[:TEST_LIMIT]
+
+        print("MODE: TEST")
+
+    else:
+
+        print("MODE: FULL")
 
 
     print(
@@ -111,17 +168,16 @@ def run_scanner():
     )
 
 
-
     articles_found = 0
-
-    catalyst_hits = 0
-
-    rejected = 0
+    qualified = 0
+    reaction_rejected = 0
+    catalyst_rejected = 0
+    freshness_rejected = 0
+    near_misses = 0
 
 
 
     for index, stock in enumerate(candidates):
-
 
         ticker = stock["symbol"]
 
@@ -149,6 +205,24 @@ def run_scanner():
             )
 
 
+            timestamp = article.get(
+                "datetime"
+            )
+
+
+            reaction, reason = is_reaction_article(
+                headline
+            )
+
+
+            if reaction:
+
+                reaction_rejected += 1
+
+                continue
+
+
+
             text = (
                 headline
                 +
@@ -158,13 +232,66 @@ def run_scanner():
             )
 
 
-            score, trigger, reasons = grade_catalyst(
+            catalyst_score, trigger, reasons = grade_catalyst(
                 text
             )
 
 
 
-            print("\n------------------------------")
+            if catalyst_score >= NEAR_MISS_SCORE and catalyst_score < MIN_CATALYST_SCORE:
+
+                near_misses += 1
+
+
+                print("\n==============================")
+                print("NEAR MISS")
+                print("==============================")
+
+                print(
+                    "Ticker:",
+                    ticker
+                )
+
+                print(
+                    "Headline:",
+                    headline
+                )
+
+                print(
+                    "Score:",
+                    catalyst_score
+                )
+
+
+
+            if catalyst_score < MIN_CATALYST_SCORE:
+
+                catalyst_rejected += 1
+
+                continue
+
+
+
+            fresh_score, fresh_text = freshness_score(
+                timestamp
+            )
+
+
+            if fresh_score == 0:
+
+                freshness_rejected += 1
+
+                continue
+
+
+
+            qualified += 1
+
+
+            print("\n==============================")
+            print("QUALIFIED")
+            print("==============================")
+
 
             print(
                 "Ticker:",
@@ -177,49 +304,32 @@ def run_scanner():
             )
 
             print(
-                "Catalyst score:",
-                score
+                "Catalyst Score:",
+                catalyst_score
             )
 
 
+            send_catalyst_alert(
 
-            if score > 0:
+                ticker,
 
+                headline,
 
-                catalyst_hits += 1
+                catalyst_score,
 
+                fresh_text,
 
-                print(
-                    "STATUS: ACCEPTED"
-                )
+                reasons
 
-
-                for r in reasons:
-
-                    print(
-                        " -",
-                        r
-                    )
-
-
-            else:
-
-
-                rejected += 1
-
-
-                print(
-                    "STATUS: REJECTED"
-                )
+            )
 
 
 
         if index % 25 == 0:
 
             print(
-                f"\nProcessed {index}/{len(candidates)}"
+                f"Processed {index}/{len(candidates)}"
             )
-
 
 
         time.sleep(
@@ -228,17 +338,9 @@ def run_scanner():
 
 
 
-    print(
-        "\n=============================="
-    )
-
-    print(
-        "Summary"
-    )
-
-    print(
-        "=============================="
-    )
+    print("\n==============================")
+    print(" Scanner Summary")
+    print("==============================")
 
 
     print(
@@ -248,14 +350,32 @@ def run_scanner():
 
 
     print(
-        "Catalyst hits:",
-        catalyst_hits
+        "Qualified:",
+        qualified
     )
 
 
     print(
-        "Rejected:",
-        rejected
+        "Near misses:",
+        near_misses
+    )
+
+
+    print(
+        "Reaction rejected:",
+        reaction_rejected
+    )
+
+
+    print(
+        "Catalyst rejected:",
+        catalyst_rejected
+    )
+
+
+    print(
+        "Freshness rejected:",
+        freshness_rejected
     )
 
 

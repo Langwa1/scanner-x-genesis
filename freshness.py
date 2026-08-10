@@ -1,13 +1,14 @@
 from datetime import datetime, timezone
 
 
-
 def freshness_score(timestamp):
 
     if not timestamp:
 
-        return 0, "No timestamp"
-
+        return (
+            0,
+            "No timestamp"
+        )
 
 
     try:
@@ -99,7 +100,6 @@ def freshness_score(timestamp):
                 0,
                 "Old catalyst (>24 hours)"
             )
-
 
 
     except Exception as e:
