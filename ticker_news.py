@@ -1,236 +1,82 @@
 import requests
-from datetime import datetime
+import json
 
 from config import FINNHUB_API_KEY
-from catalyst import grade_catalyst
-from final_score import calculate_final_score
-from freshness import freshness_score
-from watchlist import get_watchlist
 
 
 NEWS_URL = "https://finnhub.io/api/v1/company-news"
 
+CANDIDATE_FILE = "data/candidates.json"
 
-def format_news_time(timestamp):
 
-    if not timestamp:
-        return "Unknown"
 
-    dt = datetime.fromtimestamp(timestamp)
+def load_candidates():
 
-    return dt.strftime("%Y-%m-%d %H:%M:%S")
+    with open(CANDIDATE_FILE,"r") as f:
+
+        return json.load(f)
 
 
 
 def get_company_news(symbol):
 
-    response = requests.get(
+    r = requests.get(
         NEWS_URL,
         params={
             "symbol": symbol,
-            "from": "2026-08-01",
+            "from": "2026-07-01",
             "to": "2026-08-09",
-            "token": FINNHUB_API_KEY,
+            "token": FINNHUB_API_KEY
         },
-        timeout=10,
+        timeout=10
     )
 
-    response.raise_for_status()
-
-    return response.json()
-
-
-
-def article_matches_ticker(ticker, article):
-
-    ticker = ticker.upper()
-
-    headline = article.get(
-        "headline",
-        ""
-    ).upper()
-
-    summary = article.get(
-        "summary",
-        ""
-    ).upper()
-
-    related = article.get(
-        "related",
-        ""
-    ).upper()
-
-
-    return (
-        ticker in headline
-        or ticker in summary
-        or ticker in related
-    )
+    return r.json()
 
 
 
 def run():
 
-    print("\n==============================")
-    print(" Scanner X Ticker News Scan")
-    print("==============================\n")
+    stocks = load_candidates()
+
+    count = 0
 
 
-    candidates = {}
+    for stock in stocks[:20]:
+
+        ticker = stock["symbol"]
+
+        news = get_company_news(
+            ticker
+        )
 
 
-    for ticker in get_watchlist():
+        print("\n", ticker)
 
-        try:
-
-            news = get_company_news(ticker)
-
-        except Exception as e:
-
-            print(f"News error for {ticker}: {e}")
-            continue
+        print(
+            "Articles:",
+            len(news)
+        )
 
 
+        if len(news) > 0:
 
-        for article in news:
-
-
-            if not article_matches_ticker(ticker, article):
-                continue
-
-
-            headline = article.get(
-                "headline",
-                ""
+            print(
+                news[0].get("headline")
             )
 
 
-            timestamp = article.get(
-                "datetime"
-            )
-
-
-            news_time = format_news_time(
-                timestamp
-            )
-
-
-            catalyst_score, trigger, catalyst_reasons = grade_catalyst(
-                headline
-            )
-
-
-            if catalyst_score == 0:
-                continue
+        count += len(news)
 
 
 
-            fresh_score, fresh_reason = freshness_score(
-                timestamp
-            )
-
-
-            reasons = catalyst_reasons.copy()
-
-            reasons.append(
-                fresh_reason
-            )
-
-
-
-            result = calculate_final_score(
-                ticker,
-                catalyst_score,
-                fresh_score,
-                reasons
-            )
-
-
-            if not result:
-                continue
-
-
-
-            result["headline"] = headline
-            result["news_time"] = news_time
-
-
-
-            if (
-                ticker not in candidates
-                or result["raw_score"]
-                > candidates[ticker]["raw_score"]
-            ):
-
-                candidates[ticker] = result
-
-
-
-    if not candidates:
-
-        print("No Scanner X candidates found.")
-        return
-
-
-
-    ranked = sorted(
-        candidates.values(),
-        key=lambda x: x["raw_score"],
-        reverse=True
+    print(
+        "\nTotal articles:",
+        count
     )
-
-
-    print("\n==============================")
-    print(" Scanner X Top Candidates")
-    print("==============================\n")
-
-
-
-    for result in ranked:
-
-        print("=" * 70)
-
-        print(f"Ticker: {result['symbol']}")
-
-        print(
-            f"RAW SCORE: {result['raw_score']}/110"
-        )
-
-        print(
-            f"Technical: {result['technical_score']}/60"
-        )
-
-        print(
-            f"Catalyst: {result['catalyst_score']}/40"
-        )
-
-        print(
-            f"Freshness: {result['freshness_score']}/10"
-        )
-
-        print(
-            f"News released: {result['news_time']}"
-        )
-
-
-        print("\nCatalyst:")
-
-        for item in result["catalyst_reasons"]:
-            print(f" - {item}")
-
-
-        print("\nTechnical:")
-
-        for item in result["technical_reasons"]:
-            print(f" - {item}")
-
-
-        print("\nHeadline:")
-        print(result["headline"])
-
-        print("=" * 70)
 
 
 
 if __name__ == "__main__":
+
     run()

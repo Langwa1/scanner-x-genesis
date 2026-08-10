@@ -1,32 +1,97 @@
-from scanner import analyze_stock
-
-
 def calculate_final_score(
-    symbol,
-    catalyst_score,
-    freshness_score,
-    catalyst_reasons
+        ticker,
+        technical_score,
+        catalyst_score,
+        freshness_score,
+        catalyst_reasons,
+        technical_reasons
 ):
 
-    result = analyze_stock(symbol)
 
-    if not result:
-        return None
-
-
-    technical_score = result["technical_score"]
-
-
-    raw_score = (
+    total_score = (
         technical_score
-        + catalyst_score
-        + freshness_score
+        +
+        catalyst_score
+        +
+        freshness_score
     )
+
+
+    grade = "C"
+
+
+
+    # =========================
+    # Setup grading
+    # =========================
+
+    if (
+
+        catalyst_score >= 30
+
+        and
+
+        freshness_score >= 7
+
+        and
+
+        technical_score >= 40
+
+    ):
+
+        grade = "A+"
+
+
+
+    elif (
+
+        catalyst_score >= 25
+
+        and
+
+        freshness_score >= 5
+
+        and
+
+        technical_score >= 35
+
+    ):
+
+        grade = "A"
+
+
+
+    elif (
+
+        catalyst_score >= 15
+
+        and
+
+        freshness_score >= 3
+
+        and
+
+        technical_score >= 30
+
+    ):
+
+        grade = "B"
+
+
+
+    else:
+
+        grade = "IGNORE"
+
 
 
     return {
 
-        "symbol": symbol,
+        "symbol": ticker,
+
+        "final_score": total_score,
+
+        "grade": grade,
 
         "technical_score": technical_score,
 
@@ -34,10 +99,8 @@ def calculate_final_score(
 
         "freshness_score": freshness_score,
 
-        "raw_score": raw_score,
+        "catalyst_reasons": catalyst_reasons,
 
-        "technical_reasons": result["technical_reasons"],
-
-        "catalyst_reasons": catalyst_reasons
+        "technical_reasons": technical_reasons
 
     }

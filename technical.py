@@ -1,199 +1,267 @@
 import requests
-import yfinance as yf
 
 from config import FINNHUB_API_KEY
 
 
-BASE_URL = "https://finnhub.io/api/v1"
+PROFILE_URL = "https://finnhub.io/api/v1/stock/profile2"
+QUOTE_URL = "https://finnhub.io/api/v1/quote"
 
-
-def get_quote(symbol):
-    response = requests.get(
-        f"{BASE_URL}/quote",
-        params={
-            "symbol": symbol,
-            "token": FINNHUB_API_KEY,
-        },
-        timeout=10,
-    )
-
-    response.raise_for_status()
-    return response.json()
 
 
 def get_profile(symbol):
+
     response = requests.get(
-        f"{BASE_URL}/stock/profile2",
+        PROFILE_URL,
         params={
             "symbol": symbol,
-            "token": FINNHUB_API_KEY,
+            "token": FINNHUB_API_KEY
         },
-        timeout=10,
+        timeout=10
     )
 
     response.raise_for_status()
+
     return response.json()
 
 
-def get_shares_outstanding(symbol):
-    """
-    Returns shares outstanding in millions.
-    Uses Finnhub first, Yahoo Finance as backup.
-    """
 
-    # Finnhub attempt
-    try:
-        response = requests.get(
-            f"{BASE_URL}/stock/metric",
-            params={
-                "symbol": symbol,
-                "metric": "all",
-                "token": FINNHUB_API_KEY,
-            },
-            timeout=10,
-        )
+def get_quote(symbol):
 
-        response.raise_for_status()
+    response = requests.get(
+        QUOTE_URL,
+        params={
+            "symbol": symbol,
+            "token": FINNHUB_API_KEY
+        },
+        timeout=10
+    )
 
-        data = response.json()
-        metrics = data.get("metric", {})
+    response.raise_for_status()
 
-        shares = metrics.get("shareOutstanding")
-
-        if shares:
-            return shares
-
-    except Exception:
-        pass
+    return response.json()
 
 
-    # Yahoo fallback
-    try:
-        ticker = yf.Ticker(symbol)
-        info = ticker.info
 
-        shares = info.get("sharesOutstanding")
+def analyze_stock(symbol):
 
-        if shares:
-            return shares / 1_000_000
+    score = 0
 
-    except Exception as e:
-        print(f"Yahoo shares lookup failed for {symbol}: {e}")
+    reasons = []
 
-
-    return None
-
-
-def get_volume(symbol):
-    """
-    Returns daily volume history.
-    """
-
-    try:
-        data = yf.download(
-            symbol,
-            period="2mo",
-            interval="1d",
-            progress=False,
-            auto_adjust=False,
-        )
-
-        if data.empty:
-            return []
-
-        volumes = data["Volume"]
-
-        # Fix for newer yfinance versions
-        if hasattr(volumes, "columns"):
-            volumes = volumes.iloc[:, 0]
-
-        return volumes.tolist()
-
-    except Exception as e:
-        print(f"Yahoo volume lookup failed for {symbol}: {e}")
-        return []
-
-
-def passes_basic_filters(symbol):
 
     try:
 
-        quote = get_quote(symbol)
         profile = get_profile(symbol)
 
-        shares_outstanding = get_shares_outstanding(symbol)
-        volumes = get_volume(symbol)
+        quote = get_quote(symbol)
 
 
-        price = quote.get("c")
-        market_cap = profile.get("marketCapitalization")
-        exchange = profile.get("exchange", "")
+
+        shares = profile.get(
+            "shareOutstanding"
+        )
 
 
-        # -------------------------
-        # Price filter
-        # -------------------------
-
-        if not price or price <= 0:
-            return False, {}
-
-        if price > 20:
-            return False, {}
+        market_cap = profile.get(
+            "marketCapitalization"
+        )
 
 
-        # -------------------------
-        # Exchange filter
-        # -------------------------
-
-        if (
-            "NASDAQ" not in exchange.upper()
-            and "NYSE" not in exchange.upper()
-        ):
-            return False, {}
+        price = quote.get(
+            "c"
+        )
 
 
-        # -------------------------
-        # Volume information
-        # -------------------------
-
-        average_volume = None
-
-        if len(volumes) >= 10:
-            average_volume = sum(volumes[-10:]) / 10
+        previous_close = quote.get(
+            "pc"
+        )
 
 
-        # -------------------------
-        # Float proxy
-        # -------------------------
-
-        float_millions = shares_outstanding
+        volume = quote.get(
+            "v"
+        )
 
 
-        # -------------------------
-        # Scanner X data object
-        # -------------------------
 
-        return True, {
+        # =========================
+        # Float proxy /15
+        # =========================
+
+        if shares:
+
+            if shares < 5:
+
+                score += 15
+
+                reasons.append(
+                    "Very low float (<5M shares)"
+                )
+
+
+            elif shares < 20:
+
+                score += 10
+
+                reasons.append(
+                    "Low float (<20M shares)"
+                )
+
+
+            elif shares < 50:
+
+                score += 5
+
+                reasons.append(
+                    "Moderate float (<50M shares)"
+                )
+
+
+
+        # =========================
+        # Market cap /10
+        # =========================
+
+        if market_cap:
+
+            if market_cap < 25:
+
+                score += 10
+
+                reasons.append(
+                    "Small market cap (<$25M)"
+                )
+
+
+            elif market_cap < 100:
+
+                score += 7
+
+                reasons.append(
+                    "Small cap (<$100M)"
+                )
+
+
+            elif market_cap < 500:
+
+                score += 3
+
+
+
+        # =========================
+        # Liquidity /15
+        # =========================
+
+        if volume:
+
+            if volume > 5000000:
+
+                score += 15
+
+                reasons.append(
+                    "High liquidity (>5M volume)"
+                )
+
+
+            elif volume > 500000:
+
+                score += 10
+
+                reasons.append(
+                    "Good liquidity (>500k volume)"
+                )
+
+
+            elif volume > 100000:
+
+                score += 5
+
+                reasons.append(
+                    "Acceptable liquidity (>100k volume)"
+                )
+
+
+
+        # =========================
+        # Price range /10
+        # =========================
+
+        if price:
+
+            if 1 <= price <= 20:
+
+                score += 10
+
+                reasons.append(
+                    "Momentum price range ($1-$20)"
+                )
+
+
+            elif 0.50 <= price < 1:
+
+                score += 5
+
+
+
+        # =========================
+        # Momentum proxy /10
+        # =========================
+
+        if price and previous_close:
+
+            change = (
+                (price - previous_close)
+                /
+                previous_close
+            ) * 100
+
+
+
+            if change > 5:
+
+                score += 10
+
+                reasons.append(
+                    "Positive daily momentum"
+                )
+
+
+            elif change > 0:
+
+                score += 5
+
+                reasons.append(
+                    "Positive price action"
+                )
+
+
+
+        return {
 
             "symbol": symbol,
 
-            "price": price,
+            "technical_score": score,
 
-            "market_cap": market_cap,
-
-            "company_name": profile.get("name", ""),
-
-            "exchange": exchange,
-
-            "shares_outstanding": shares_outstanding,
-
-            "float_millions": float_millions,
-
-            "average_volume": average_volume,
+            "technical_reasons": reasons
 
         }
 
 
+
     except Exception as e:
-        print(f"Technical lookup failed for {symbol}: {e}")
-        return False, {}
+
+        print(
+            f"Technical error {symbol}: {e}"
+        )
+
+
+        return {
+
+            "symbol": symbol,
+
+            "technical_score": 0,
+
+            "technical_reasons": [
+                "Technical data unavailable"
+            ]
+
+        }
